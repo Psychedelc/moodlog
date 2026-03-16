@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MoodLog</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: sans-serif; background: #fff; color: #111; min-height: 100vh; padding: 2rem 1rem 4rem; }
+    #app { max-width: 560px; margin: 0 auto; }
+    h1 { font-size: 24px; font-weight: 500; margin-bottom: 2.5rem; letter-spacing: -0.02em; }
+    .label { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 0.6rem; }
+    .section { margin-bottom: 2.5rem; }
+    .mood-row { display: flex; gap: 6px; margin-bottom: 0.75rem; }
+    .mood-btn { flex: 1; padding: 10px 0; border: 1px solid #ddd; border-radius: 8px; background: #fff; cursor: pointer; font-size: 13px; color: #555; transition: all 0.12s; }
+    .mood-btn:hover { background: #f5f5f5; border-color: #bbb; }
+    .mood-btn.selected { background: #f0f0f0; border-color: #888; color: #111; font-weight: 500; }
+    textarea { width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 14px; resize: none; height: 80px; line-height: 1.5; font-family: sans-serif; color: #111; }
+    textarea:focus { outline: none; border-color: #aaa; }
+    textarea::placeholder { color: #aaa; }
+    .btn { padding: 9px 18px; border: 1px solid #ccc; border-radius: 8px; background: #fff; font-size: 13px; cursor: pointer; }
+    .btn:hover { background: #f5f5f5; }
+    .btn:disabled { opacity: 0.4; cursor: default; }
+    .entry { padding: 12px 14px; border: 1px solid #eee; border-radius: 8px; margin-bottom: 8px; }
+    .entry-top { display: flex; justify-content: space-between; }
+    .entry-date { font-size: 13px; color: #888; }
+    .entry-mood { font-size: 13px; font-weight: 500; }
+    .entry-note { font-size: 13px; color: #666; margin-top: 5px; line-height: 1.5; }
+    .insights-box { margin-top: 0.75rem; padding: 1rem 1.25rem; border: 1px solid #eee; border-radius: 10px; background: #fafafa; font-size: 14px; color: #444; line-height: 1.7; white-space: pre-wrap; }
+    .saved-msg { font-size: 13px; color: green; opacity: 0; transition: opacity 0.3s; margin-left: 10px; }
+    .today-logged { padding: 12px 14px; border: 1px solid #eee; border-radius: 8px; font-size: 14px; color: #555; line-height: 1.6; }
+    .edit-link { cursor: pointer; color: #aaa; font-size: 13px; margin-left: 6px; }
+    .empty { font-size: 14px; color: #aaa; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <h1>moodlog</h1>
+
+  <div class="section" id="log-section">
+    <p class="label">how are you today?</p>
+    <div class="mood-row">
+      <button class="mood-btn" data-mood="1">rough</button>
+      <button class="mood-btn" data-mood="2">meh</button>
+      <button class="mood-btn" data-mood="3">okay</button>
+      <button class="mood-btn" data-mood="4">good</button>
+      <button class="mood-btn" data-mood="5">great</button>
+    </div>
+    <textarea id="jtext" placeholder="anything on your mind? (optional)"></textarea>
+    <div style="display:flex;align-items:center;margin-top:0.75rem;">
+      <button class="btn" onclick="saveEntry()">save entry</button>
+      <span class="saved-msg" id="saved-msg">saved</span>
+    </div>
+  </div>
+
+  <div class="section">
+    <p class="label">ai insights</p>
+    <button class="btn" id="insights-btn" onclick="getInsights()">analyze my patterns</button>
+    <div id="insights-box" class="insights-box" style="display:none;"></div>
+  </div>
+
+  <div class="section">
+    <p class="label">past entries</p>
+    <div id="entries-list"></div>
+  </div>
+</div>
+
+<script>
+  // ---- CONFIG ----
+  const ANTHROPIC_API_KEY = 'YOUR_API_KEY_HERE'; // replace this
+  // ----------------
+
+  const MOODS = { 1: 'rough', 2: 'meh', 3: 'okay', 4: 'good', 5: 'great' };
+  let entries = [];
+  let selectedMood = null;
+
+  function today() { return new Date().toISOString().split('T')[0]; }
+
+  function fmtDate(d) {
+    return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+
+  function bindMoodBtns() {
+    document.querySelectorAll('.mood-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.mood-btn').forEach(b => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        selectedMood = parseInt(btn.dataset.mood);
+      });
+    });
+  }
+
+  function load() {
+    const saved = localStorage.getItem('moodlog_entries');
+    entries = saved ? JSON.parse(saved) : [];
+    render();
+  }
+
+  function save() {
+    localStorage.setItem('moodlog_entries', JSON.stringify(entries));
+  }
+
+  function render() {
+    const t = today();
+    const te = entries.find(e => e.date === t);
+
+    if (te) {
+      document.getElementById('log-section').innerHTML = `
+        <p class="label">today</p>
+        <div class="today-logged">
+          you logged <strong>${MOODS[te.mood]}</strong> today${te.text ? ' — "' + te.text + '"' : ''}.
+          <span class="edit-link" onclick="editToday()">edit</span>
+        </div>`;
+    } else {
+      bindMoodBtns();
+    }
+
+    const list = document.getElementById('entries-list');
+    const sorted = [...entries].sort((a, b) => b.date.localeCompare(a.date));
+    if (!sorted.length) {
+      list.innerHTML = '<p class="empty">no entries yet.</p>';
+      return;
+    }
+    list.innerHTML = sorted.map(e => `
+      <div class="entry">
+        <div class="entry-top">
+          <span class="entry-date">${fmtDate(e.date)}</span>
+          <span class="entry-mood">${MOODS[e.mood]}</span>
+        </div>
+        ${e.text ? `<p class="entry-note">${e.text}</p>` : ''}
+      </div>`).join('');
+  }
+
+  function editToday() {
+    document.getElementById('log-section').innerHTML = `
+      <p class="label">how are you today?</p>
+      <div class="mood-row">
+        <button class="mood-btn" data-mood="1">rough</button>
+        <button class="mood-btn" data-mood="2">meh</button>
+        <button class="mood-btn" data-mood="3">okay</button>
+        <button class="mood-btn" data-mood="4">good</button>
+        <button class="mood-btn" data-mood="5">great</button>
+      </div>
+      <textarea id="jtext" placeholder="anything on your mind? (optional)"></textarea>
+      <div style="display:flex;align-items:center;margin-top:0.75rem;">
+        <button class="btn" onclick="saveEntry()">save entry</button>
+        <span class="saved-msg" id="saved-msg">saved</span>
+      </div>`;
+    bindMoodBtns();
+    const te = entries.find(e => e.date === today());
+    if (te) {
+      const btn = document.querySelector(`[data-mood="${te.mood}"]`);
+      if (btn) { btn.classList.add('selected'); selectedMood = te.mood; }
+      const ta = document.getElementById('jtext');
+      if (ta) ta.value = te.text || '';
+    }
+  }
+
+  function saveEntry() {
+    if (!selectedMood) { alert('pick a mood first'); return; }
+    const text = document.getElementById('jtext')?.value.trim() || '';
+    entries = entries.filter(e => e.date !== today());
+    entries.push({ date: today(), mood: selectedMood, text });
+    save();
+    const msg = document.getElementById('saved-msg');
+    if (msg) { msg.style.opacity = '1'; setTimeout(() => { msg.style.opacity = '0'; }, 2000); }
+    setTimeout(render, 300);
+  }
+
+  async function getInsights() {
+    if (entries.length < 2) { alert('log a few entries first'); return; }
+    const btn = document.getElementById('insights-btn');
+    const box = document.getElementById('insights-box');
+    btn.disabled = true;
+    btn.textContent = 'analyzing...';
+    box.style.display = 'block';
+    box.textContent = 'thinking...';
+
+    const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
+    const summary = sorted.map(e => `${e.date} (${MOODS[e.mood]})${e.text ? ': ' + e.text : ''}`).join('\n');
+
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': ANTHROPIC_API_KEY,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        },
+        body: JSON.stringify({
+          model: 'claude-3-5-haiku-20241022',
+          max_tokens: 1000,
+          messages: [{
+            role: 'user',
+            content: `My mood journal:\n\n${summary}\n\nGive me a brief, honest analysis of my mood patterns. What trends do you see? What days or topics seem connected to better or worse moods? Be direct and concise — 3-4 short paragraphs. Don't be generic. If there's not much data, say so.`
+          }]
+        })
+      });
+      const data = await res.json();
+      box.textContent = data.content?.find(c => c.type === 'text')?.text || 'no response.';
+    } catch (e) {
+      box.textContent = 'something went wrong. check your API key.';
+    }
+
+    btn.disabled = false;
+    btn.textContent = 'analyze my patterns';
+  }
+
+  load();
+  bindMoodBtns();
+</script>
+</body>
+</html>
